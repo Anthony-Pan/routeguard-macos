@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "专线分流 · RouteGuard",
+  "version": "1.0.0",
+  "description": "按域名将 Claude、Google 和 OpenAI 的请求交给本机专线。需要同时运行 RouteGuard。",
+  "permissions": ["proxy"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "查看专线分流规则", "default_popup": "status.html" }
+}

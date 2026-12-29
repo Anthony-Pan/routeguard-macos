@@ -1,0 +1,32 @@
+# 私有配置和密钥，绝不提交
+*.conf
+*.conf.*
+*.mobileconfig
+*.ovpn
+*.pem
+*.key
+*.p12
+*.pfx
+*.wg
+*.qr
+.env*
+*.secret
+*.secrets
+*.path
+*.plist
+*.log
+*.dmg
+*.zip
+*.pcap*
+switches.json
+menu-state.json
+paused.json
+# 测试、编译与编辑器输出
+.build/
+*.app/
+*.dSYM/
+*.test
+*.out
+.DS_Store
+.idea/
+.vscode/

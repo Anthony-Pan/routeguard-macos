@@ -1,0 +1,330 @@
+#!/bin/zsh -f
+# 用户级安装工具。不会更改系统 VPN、系统代理、浏览器、登录凭据或防火墙。
+emulate -LR zsh
+setopt ERR_EXIT NO_UNSET PIPE_FAIL
+umask 077
+export LC_CTYPE=UTF-8
+export GOWORK=off GOTOOLCHAIN=local
+typeset -r initial="$PWD"
+typeset -r root=${0:A:h}
+typeset -r label=org.routeguard.macos.agent domain="gui/$(/usr/bin/id -u)"
+typeset -r job="$domain/$label"
+typeset -r private="$HOME/.config/routeguard" cfg="$HOME/.config/routeguard/wg.conf"
+typeset -r build="$root/.build" app="$HOME/Library/Application Support/RouteGuard"
+typeset -r agent="$HOME/Library/LaunchAgents/$label.plist"
+typeset -r server="http://127.0.0.1:47871"
+typeset -r marker="RouteGuard-Mac-1"
+die(){ print -ru2 -- "无法继续：$*"; exit 1 }
+note(){ print -r -- "$*" }
+usage(){
+cat <<'HELP'
+专线分流 · macOS
+  ./routeguard 构建                       编译本地程序
+  ./routeguard 离线测试                   执行回环、开关和域名测试
+  ./routeguard 导入 "/路径/节点.conf"       验证并保存到当前用户的私有目录
+  ./routeguard 安装 [--暂停客户端]          安装并启动登录项
+  ./routeguard 状态                       核对进程、端口、分组和配置权限
+  ./routeguard 打开菜单                   显示菜单栏控制面板
+  ./routeguard 检测                       只通过专线测试已开启组的公开网页
+  ./routeguard 防火墙规则                  列出需要手动添加的路径和端口
+  ./routeguard claude [参数…]              受限启动已安装的 Claude Code
+  ./routeguard 桌面版 | ./routeguard Duet   受限启动对应客户端
+  ./routeguard 停止 | ./routeguard 启动     暂停至下次登录，或立即启动
+  ./routeguard 卸载                       移除本工具安装的程序和登录项，保留配置
+HELP
+}
+[[ "$(/usr/bin/uname -s)" == Darwin ]] || die "目前只支持 macOS。"
+(( EUID != 0 )) || die "请用普通用户运行，不要使用 sudo。"
+[[ "$HOME" == /* && "$HOME" != / && -O "$HOME" ]] || die "未找到当前用户的主目录。"
+cd "$root"
+
+check_folder(){
+  [[ -d "$1" && -O "$1" && ! -L "$1" ]] || die "目录不存在、属于其他用户或是符号链接。"
+}
+private_folder(){
+  [[ ! -L "$1" ]] || die "不接受指向别处的目录。"
+  /bin/mkdir -p "$1"
+  check_folder "$1"
+  /bin/chmod 700 "$1"
+}
+check_file(){
+  [[ -f "$1" && -O "$1" && ! -L "$1" && "$(/usr/bin/stat -f %l "$1")" == 1 ]] || die "需要属于当前用户的普通文件，不能使用链接。"
+}
+build_tools(){
+  command -v go >/dev/null || die "请先从 go.dev/dl 安装 Go 1.26 或更新版本。"
+  /usr/bin/xcrun --find swiftc >/dev/null || die "请先安装 Xcode 命令行工具。"
+  private_folder "$build"
+}
+compile(){
+  build_tools
+  note "正在编译。首次构建需要下载 go.mod 指定的依赖。"
+  go build -mod=readonly -trimpath -buildvcs=false -o "$build/RouteGuardRelay" ./core
+  /usr/bin/xcrun swiftc -swift-version 5 -O mac/*.swift -o "$build/RouteGuard"
+  for name in RouteGuardRelay RouteGuard; do
+    /usr/bin/codesign -f -s - --identifier "org.routeguard.macos.$name" "$build/$name"
+    /usr/bin/codesign --verify --strict "$build/$name"
+  done
+  note "构建完成。两个程序均为本机临时签名。"
+}
+check_build(){
+  for name in RouteGuardRelay RouteGuard; do
+    [[ -x "$build/$name" ]] || die "请先执行 ./routeguard 构建"
+    check_file "$build/$name"
+    /usr/bin/codesign --verify --strict "$build/$name"
+  done
+}
+import_config(){
+  check_build
+  [[ $# == 1 && "$1" == *.conf ]] || die '请在「导入」后加上 .conf 文件的完整路径。'
+  local src="$1"
+  [[ "$src" == /* ]] || src="$initial/$src"
+  src=${src:a}
+  check_file "$src"
+  [[ "$src" != "$root/"* && "${src:A}" != "$root/"* ]] || die "密钥文件不能放在代码仓库。请先移到私有目录。"
+  [[ "$(/usr/bin/stat -f %z "$src")" -le 32768 ]] || die "文件超过 32 KiB。"
+  [[ ! -e "$cfg" && ! -L "$cfg" ]] || die "已有私有配置，不会覆盖。更换步骤见 docs/获取配置.md。"
+  private_folder "$private"
+  # 只在私有目录创建临时文件。验证成功后用同一文件系统内的硬链接防止覆盖。
+  local tmp
+  tmp=$(/usr/bin/mktemp "$private/.incoming.XXXXXXXX")
+  {
+    /bin/cat "$src" > "$tmp"
+    "$build/RouteGuardRelay" --validate "$tmp" || { print -ru2 -- "导入失败。请核对配置字段。"; return 1; }
+    /bin/ln "$tmp" "$cfg"
+  } always {
+    /bin/rm -f "$tmp"
+  }
+  note "已验证并保存私有配置。原文件仍在原处，程序不会读取原文件。"
+}
+is_loaded(){ /bin/launchctl print "$job" >/dev/null 2>&1 }
+owned(){
+  check_folder "$app"
+  check_file "$app/installed-by-routeguard"
+  [[ "$(<"$app/installed-by-routeguard")" == "$marker" ]] || die "未识别的安装目录。"
+  check_file "$agent"
+  [[ "$(/usr/bin/plutil -extract Label raw "$agent")" == "$label" &&
+     "$(/usr/bin/plutil -extract ProgramArguments.0 raw "$agent")" == "$app/RouteGuard" ]] || die "登录项与本工具不匹配。"
+}
+check_ports(){
+  local port
+  for port in 47870 47871; do
+    if /usr/sbin/lsof -nP -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; then
+      die "本机端口 $port 已被占用，保留原有服务。"
+    fi
+  done
+}
+write_agent(){
+  local output="$1" home="$2"
+  /usr/bin/plutil -create xml1 "$output"
+  /usr/bin/plutil -insert Label -string "$label" "$output"
+  /usr/bin/plutil -insert ProgramArguments -json '[]' "$output"
+  /usr/bin/plutil -insert ProgramArguments.0 -string "$home/RouteGuard" "$output"
+  /usr/bin/plutil -insert RunAtLoad -bool YES "$output"
+  /usr/bin/plutil -insert KeepAlive -bool YES "$output"
+  /usr/bin/plutil -insert LimitLoadToSessionType -string Aqua "$output"
+  /usr/bin/plutil -insert ThrottleInterval -integer 10 "$output"
+  /usr/bin/plutil -insert Umask -integer 63 "$output"
+  /usr/bin/plutil -lint -s "$output"
+}
+stage(){
+  local dst="$1" plist="$2" extra="${3:-}"
+  [[ ! -e "$dst" && ! -L "$dst" && ! -e "$plist" && ! -L "$plist" ]] || die "目标已存在。请先检查旧安装。"
+  /bin/mkdir -m 700 "$dst"
+  /usr/bin/install -m 700 "$build/RouteGuard" "$build/RouteGuardRelay" "$dst/"
+  /usr/bin/install -m 600 browser/route.pac "$dst/route.pac"
+  /bin/mkdir -m 700 "$dst/browser"
+  /usr/bin/install -m 600 browser/{manifest.json,route.pac,worker.js,status.js,status.html} "$dst/browser/"
+  print -r -- '{"master":true,"claude":true,"other":true}' > "$dst/switches.json"
+  if [[ "$extra" == "--暂停客户端" ]]; then print -r -- "1" > "$dst/pause-native"; fi
+  print -r -- "$marker" > "$dst/installed-by-routeguard"
+  write_agent "$plist" "$dst"
+}
+check_socket(){
+  local p exe
+  p=$(/usr/sbin/lsof -nP -t -iTCP@127.0.0.1:"$1" -sTCP:LISTEN 2>/dev/null) || return 1
+  [[ "$p" == <-> ]] || return 1
+  exe=$(/bin/ps -p "$p" -o comm=) || return 1
+  # macOS 有时会分别显示 /tmp 和 /private/tmp。按实际文件身份核对。
+  [[ "$exe" == /* && -x "$exe" && ! -L "$app/$2" && "$exe" -ef "$app/$2" ]]
+}
+ready(){
+  is_loaded && check_socket 47870 RouteGuard && check_socket 47871 RouteGuardRelay || return 1
+  local current accepted expected
+  current=$(/bin/launchctl print "$job" | /usr/bin/awk '$1=="pid" && $2=="="{print $3;exit}') || return 1
+  [[ "$current" == <-> && "$(/usr/bin/plutil -extract pid raw "$app/menu-state.json" 2>/dev/null)" == "$current" ]] || return 1
+  accepted=$(/usr/bin/plutil -extract applied raw "$app/menu-state.json" 2>/dev/null) || return 1
+  expected=$(/usr/bin/plutil -extract selected raw "$app/menu-state.json" 2>/dev/null) || return 1
+  [[ "$accepted" == [0123] && "$accepted" == "$expected" ]] || return 1
+}
+launch(){
+  owned
+  check_file "$cfg"
+  "$app/RouteGuardRelay" --validate "$cfg"
+  if ! is_loaded; then
+    check_ports
+    /bin/launchctl bootstrap "$domain" "$agent"
+  fi
+  local i
+  for i in {1..45}; do
+    if ready; then note "本机代理已就绪。请在菜单栏找到「分流」，再测试线路。"; return 0; fi
+    /bin/sleep 0.5
+  done
+  die "尚未确认启动。请解锁屏幕并检查登录项、配置权限和端口。"
+}
+shutdown(){
+  owned
+  if is_loaded; then /bin/launchctl bootout "$job"; fi
+  for n in {1..30}; do
+    if ! is_loaded; then break; fi
+    /bin/sleep 0.2
+  done
+  ! is_loaded || die "后台程序尚未退出。"
+  if [[ -f "$app/pause-native" && -f "$app/paused.json" ]]; then "$app/RouteGuard" --resume; fi
+}
+install_app(){
+  [[ $# == 0 || ( $# == 1 && "$1" == "--暂停客户端" ) ]] || die "可选参数只有 --暂停客户端"
+  check_build
+  check_file "$cfg"
+  "$build/RouteGuardRelay" --validate "$cfg"
+  if is_loaded; then die "本用户已有同名服务。"; fi
+  check_ports
+  /bin/mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Application Support"
+  check_folder "$HOME/Library/LaunchAgents"
+  check_folder "$HOME/Library/Application Support"
+  stage "$app" "$agent" "${1:-}"
+  launch
+  note "尚需手动选择浏览器扩展或 macOS 自动代理，见 docs/安装指南.md。"
+}
+uninstall_app(){
+  owned
+  local f
+  for f in "$app/browser" "$app/RouteGuard" "$app/RouteGuardRelay" "$app/paused.json"; do
+    [[ ! -L "$f" ]] || die "安装目录中有符号链接，已停止卸载。"
+  done
+  note "仅移除本工具安装的登录项、程序、规则和开关状态。保留私有配置。"
+  note "请先关闭受保护的客户端，停用对应浏览器扩展，并恢复原有系统代理。"
+  [[ -t 0 ]] || die "请在交互式终端中确认卸载。"
+  local response
+  read -r 'response?确认已完成上述操作？输入「卸载」继续：'
+  [[ "$response" == 卸载 ]] || die "已取消。"
+  shutdown
+  /bin/rm -f "$agent"
+  /bin/rm -f "$app/browser/"{manifest.json,route.pac,worker.js,status.js,status.html}
+  /bin/rmdir "$app/browser" 2>/dev/null || true
+  /bin/rm -f "$app/"{RouteGuard,RouteGuardRelay,route.pac,switches.json,menu-state.json,paused.json,pause-native,installed-by-routeguard}
+  /bin/rmdir "$app" 2>/dev/null || note "目录中另有文件，已保留。"
+  note "卸载完成。防火墙规则和私有配置由你单独处理。"
+}
+applied(){
+  owned
+  ready || die "代理未就绪。请核对开关、登录项、锁屏状态和监听端口。"
+  /usr/bin/plutil -extract applied raw "$app/menu-state.json"
+}
+show_state(){
+  local m
+  m=$(applied)
+  [[ "$m" == [0123] ]] || die "尚无生效状态。"
+  "$app/RouteGuardRelay" --validate "$cfg"
+  note "配置格式与权限检查通过，两个端口由本工具监听。"
+  if (( m & 1 )); then note "Claude 分组已开启"; else note "Claude 分组已阻断"; fi
+  if (( m & 2 )); then note "Google 和 OpenAI 分组已开启"; else note "Google 和 OpenAI 分组已阻断"; fi
+  if [[ -f "$app/pause-native" ]]; then note "原生客户端暂停保护已开启"; else note "原生客户端暂停保护未开启"; fi
+  note "这一步仅检查本机状态。执行 ./routeguard 检测 可验证实际 HTTPS 请求。"
+}
+typeset -r policy='(version 1) (allow default) (deny network-outbound (remote ip "*:*")) (allow network-outbound (remote tcp "localhost:47870") (remote tcp "localhost:47871"))'
+check_public(){
+  local m
+  m=$(applied)
+  [[ "$m" == [123] ]] || die "所有分组均已阻断，未发出请求。"
+  local -a sites
+  sites=()
+  if (( m & 1 )); then sites+=(claude.ai www.anthropic.com); fi
+  if (( m & 2 )); then sites+=(chatgpt.com www.google.com); fi
+  local h stats failed=0
+  for h in "${sites[@]}"; do
+    [[ "$(applied)" == "$m" ]] || die "检测期间开关发生变化，请重新检测。"
+    stats=$(/usr/bin/sandbox-exec -p "$policy" /usr/bin/curl -q --noproxy '' --proxy "$server" --silent --head --max-time 27 --output /dev/null --write-out '%{http_code} %{remote_ip} %{remote_port} %{ssl_verify_result}' "https://$h/robots.txt") || stats=""
+    if [[ "$stats" == '200 127.0.0.1 47871 0' ]]; then
+      note "$h 通过，本机专线已收到 HTTPS 200。"
+    else
+      failed=1
+      note "$h 未通过。请检查节点、网络和服务端响应。"
+    fi
+  done
+  ((failed==0)) || die "有目标未通过，请先不要打开登录页面。"
+}
+show_rules(){
+  note "每个目录分别加三条 LuLu 规则。"
+  note "① 阻止任意目标和端口。② 允许 127.0.0.1 端口 47870。③ 允许 127.0.0.1 端口 47871。"
+  local dir
+  for dir in "/Applications/Claude.app" "/Applications/Claude Duet.app" "$HOME/.local/share/claude" "$HOME/Library/Application Support/Claude"; do
+    if [[ -d "$dir" ]]; then note "$dir/*"; fi
+  done
+  note "未找到的目录未列出。其他安装位置需要手动核实。本命令不修改防火墙。"
+}
+limited(){
+  local kind="$1" exe identifier
+  shift
+  local m
+  m=$(applied)
+  [[ "$m" == [13] ]] || die "Claude 分组未就绪。"
+  case "$kind" in
+    claude) exe="$HOME/.local/bin/claude"; identifier=com.anthropic.claude-code ;;
+    桌面版) exe="/Applications/Claude.app/Contents/MacOS/Claude"; identifier=com.anthropic.claudefordesktop ;;
+    Duet) exe="/Applications/Claude Duet.app/Contents/MacOS/Aibo"; identifier=com.anthropic.aibo.macOS ;;
+  esac
+  [[ -x "$exe" ]] || die "找不到兼容的原生程序，详见安装指南。"
+  /usr/bin/codesign --verify -R="anchor apple generic and certificate leaf[subject.OU] = \"Q6L2SF6YDW\" and identifier \"$identifier\"" "$exe" 2>/dev/null || die "程序身份校验失败，未启动。"
+  if [[ "$kind" != claude ]]; then
+    (( $#==0 )) || die "桌面客户端不接收额外参数。"
+    if /usr/bin/pgrep -x "${exe:t}" >/dev/null; then die "程序已运行。请先完全退出再试。"; fi
+  fi
+  unset ALL_PROXY all_proxy ELECTRON_RUN_AS_NODE
+  export HTTP_PROXY="$server" HTTPS_PROXY="$server" http_proxy="$server" https_proxy="$server"
+  export NO_PROXY='localhost,127.0.0.1,::1' no_proxy='localhost,127.0.0.1,::1'
+  cd "$initial"
+  if [[ "$kind" == 桌面版 ]]; then set -- "--proxy-server=$server" --disable-quic; fi
+  exec /usr/bin/sandbox-exec -p "$policy" "$exe" "$@"
+}
+offline_tests(){
+  build_tools
+  note "测试使用回环连接和临时测试密钥，不访问外部网站。请先完成构建以缓存依赖。"
+  GOPROXY=off go test -race -count=1 -timeout 75s -mod=readonly ./core
+  /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library tests/Rules.swift -o "$build/check-rules"
+  "$build/check-rules"
+  /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library mac/State.swift mac/Health.swift tests/Controls.swift -o "$build/check-controls"
+  "$build/check-controls"
+  /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library mac/Guard.swift tests/暂停.swift -o "$build/check-claude-guard"
+  "$build/check-claude-guard"
+  check_build
+  /bin/zsh -f tests/配置.zsh "$root"
+  local tmp
+  tmp=$(/usr/bin/mktemp -d "$build/测试 目录.XXXXXXXX")
+  {
+    stage "$tmp/模拟程序" "$tmp/模拟启动项.plist" --暂停客户端
+    [[ "$(/usr/bin/plutil -extract ProgramArguments.0 raw "$tmp/模拟启动项.plist")" == "$tmp/模拟程序/RouteGuard" ]]
+    [[ -f "$tmp/模拟程序/pause-native" ]]
+    /usr/bin/cmp "$tmp/模拟程序/route.pac" "$tmp/模拟程序/browser/route.pac"
+    /usr/bin/codesign --verify --strict "$tmp/模拟程序/RouteGuard"
+    /usr/bin/codesign --verify --strict "$tmp/模拟程序/RouteGuardRelay"
+  } always {
+    if [[ "$tmp" == "$build/测试 目录."* && -d "$tmp" && ! -L "$tmp" ]]; then /bin/rm -r -- "$tmp"; fi
+  }
+  note "离线测试与临时目录安装预演完成。未载入登录项。"
+}
+case "${1:-帮助}" in
+  帮助|-h|--help) usage ;;
+  构建) compile ;;
+  离线测试) offline_tests ;;
+  导入) shift; import_config "$@" ;;
+  安装) shift; install_app "$@" ;;
+  启动) launch ;;
+  停止) shutdown; note "已停止，下一次登录时仍会自动启动。" ;;
+  状态) show_state ;;
+  检测) check_public ;;
+  防火墙规则) show_rules ;;
+  claude|桌面版|Duet) limited "$@" ;;
+  打开菜单) owned; is_loaded || die "请先启动服务。"; /usr/bin/xcrun swift -e 'import Foundation; DistributedNotificationCenter.default().postNotificationName(.init("org.routeguard.macos.showControls"),object:nil,userInfo:nil,deliverImmediately:true)' ;;
+  卸载) uninstall_app ;;
+  *) usage; exit 2 ;;
+esac
