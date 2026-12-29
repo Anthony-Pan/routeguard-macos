@@ -1,8 +1,24 @@
-# 专线分流 · RouteGuard macOS
+# RouteGuard macOS · 让 Claude 直连指定的 VPN
 
-用 Mac 菜单栏的三个开关，分别控制 Claude、Google 和 OpenAI 的专线连接。你提供一份 WireGuard 配置，程序在当前用户下按需连接。原有 VPN 可以保持开启。
+**打开 Claude，不用先开全局 VPN。** 配好 RouteGuard 后，已接入且匹配规则的 Claude 请求只走指定的 WireGuard 专线。**专线不通，本机代理就拒绝转发，不会改走普通网络。**
 
-**先做离线测试，再导入配置。** 只想用 Chrome，就先完成浏览器部分。需要防止桌面客户端绕过代理，请再读[防火墙设置](docs/防火墙.md)。
+## 为什么要给 Claude 单独配一条线路？
+
+你可能每次打开 Claude 前都会检查 VPN，但后台重连不会等你。比如 Mac 刚唤醒，Wi-Fi 已经恢复，全局 VPN 还在重连，Claude 桌面端就可能先用本地网络发出请求。即使浏览器走了 VPN，终端里的 Claude Code 也可能走另一条路。
+
+RouteGuard 用你提供的 [WireGuard 配置](docs/获取配置.md)，通过 Wi-Fi 或有线网卡直连指定的 VPN 节点。[分别接入网页版、桌面端和 Claude Code](docs/安装指南.md#选择接入方式) 后，三个入口可以共用这条专线。你可以照常切换全局 VPN，无需跟着给 Claude 换线路。
+
+## 能降低 Claude 的封号风险吗？
+
+担心网络出口反复变化会影响账号，是做这个工具的初衷。RouteGuard 能帮你尽量减少忘开 VPN、掉线或换网时意外走错线路的情况。
+
+**个人实测期间，Claude 账号没有被封。** 这段经历无法证明封号概率降低，也不能保证今后不会封号。使用 VPN 不会改变 Anthropic 对实际所在地的要求。请先查看[支持地区政策](https://www.anthropic.com/legal/supported-regions)和[账号停用说明](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals)。
+
+你可以自己[验证断流保护](docs/验证与排错.md#验证关断)。保存工作后，保持全局 VPN 开启，只关掉菜单栏里的「Claude」。走代理的 Claude 连接应立即断开，新请求也应失败，Google 和 OpenAI 组仍可继续使用。若桌面端还能加载新内容，请检查[防火墙设置](docs/防火墙.md)。
+
+## 从哪里开始？
+
+**先做离线测试，再导入配置。** 如果只在 Chrome 里使用 Claude，先完成浏览器部分即可。
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
@@ -43,6 +59,6 @@ cd routeguard-macos
 ## 使用前须知
 
 - 本仓库提供源代码和测试。没有节点、账号、订阅、密钥或可直接安装的签名应用。
-- 测试通过只能说明当次检查的内容。程序不能改变账户资格、隐藏设备信息、关闭客户端内的设备检查或保证账户安全。请遵守适用规则及服务条款，确认 [Anthropic](https://www.anthropic.com/supported-countries) 和 [OpenAI](https://help.openai.com/en/articles/7947663-chatgpt-supported-countries) 的服务范围。
+- VPN 服务商仍可能更换出口 IP。程序不能改变账户资格、隐藏设备信息或关闭客户端内的设备检查。请遵守适用规则及服务条款，并确认 [Anthropic](https://www.anthropic.com/legal/supported-regions) 和 [OpenAI](https://help.openai.com/en/articles/7947663-chatgpt-supported-countries) 的服务范围。
 - 本项目与文中提及的厂商没有隶属关系。提交反馈前请读[安全与隐私](SECURITY.md)。
 - 项目使用 [MIT 许可证](LICENSE)，附[中文译文](docs/许可证中文译文.md)。
