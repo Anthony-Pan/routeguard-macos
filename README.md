@@ -2,7 +2,7 @@
 
 让选中的 HTTPS 请求走一条自备的 WireGuard 专线。关掉一组时，本机代理会断开这组已有的连接并拒绝新请求，其他已开启的组可以继续工作。
 
-[**在浏览器里试分流**](https://anthony-pan.github.io/routeguard-macos/?lang=zh) · [自定义域名](docs/自定义分流.md) · [安装和恢复](docs/安装指南.md) · [下载源码与离线版](https://github.com/Anthony-Pan/routeguard-macos/releases) · [English](README.en.md)
+[**在浏览器里试分流**](https://anthony-pan.github.io/routeguard-macos/?lang=zh) · [自定义域名](docs/自定义分流.md) · [安装和恢复](docs/安装指南.md) · [下载源码与离线版](https://github.com/Anthony-Pan/routeguard-macos/releases) · [**English guide**](README.en.md)
 
 [![离线分流演示。示例域名经过独立的自定义开关，旁边还可以控制 Claude 和 Google、OpenAI 两个内置组。](docs/preview-zh.png)](https://anthony-pan.github.io/routeguard-macos/?lang=zh)
 
@@ -40,6 +40,10 @@ RouteGuard 用你提供的 [WireGuard 配置](docs/获取配置.md)，通过 Wi-
 | 我想恢复原状 | [恢复代理和卸载](docs/验证与排错.md#恢复原状) |
 
 ## 菜单怎么用
+
+<img src="docs/menu-zh.png" width="340" alt="用示例数据渲染的 Mac 菜单。Claude 分组关闭，其他两个分组开启。">
+
+上图用示例开关渲染，未连接真实节点。菜单跟随 Mac 的首选语言显示中文或英文。英文菜单栏入口是 **Routes**。Chrome 扩展跟随浏览器语言，也可以在弹窗里临时切换。
 
 | 开关 | 开启时 | 关闭时 |
 | --- | --- | --- |

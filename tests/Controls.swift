@@ -32,6 +32,17 @@ import Foundation
     precondition(!h.valid(1) && h.ask(2))
     h.reply(true, at: 3)
     precondition(h.valid(3) && !h.valid(11))
-    print("通过：开关保存、恢复、失效状态和换网保护。")
+    for id in ["zh-Hans-CN", "zh_TW", "ZH", "zh-Hant"] {
+      let language = MenuLanguage(id)
+      precondition(language.summary(5, custom: true) == "Claude 开 · Google 和 OpenAI 关 · 自定义 开")
+      precondition(language.ruleCount(2) == "2 条规则，包含子域名")
+    }
+    for id in ["en-GB", "en_US", "ja", nil, "zhx"] {
+      let language = MenuLanguage(id)
+      precondition(language.summary(2, custom: false) == "Claude off · Google & OpenAI on")
+      precondition(language.ruleCount(1) == "1 rule, including subdomains")
+      precondition(language.ruleCount(64) == "64 rules, including subdomains")
+    }
+    print("通过：开关保存、恢复、失效状态、换网保护和中英文菜单。")
   }
 }

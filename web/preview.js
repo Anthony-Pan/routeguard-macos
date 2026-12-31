@@ -6,6 +6,7 @@
   let zh = userLanguage === 'zh' || (userLanguage !== 'en' && navigator.language.startsWith('zh'));
   const t = (en, cn) => zh ? cn : en;
   const toggles = ['online', 'master', 'claude', 'other', 'custom'];
+  const samples = JSON.parse($('samples').textContent);
   let list = [], engineError = false, active = '';
   const originals = [...document.querySelectorAll('[data-zh]')].map(i => [i, i.textContent]);
   const groupLabel = id => ({
@@ -56,12 +57,28 @@
       $('reason').textContent = t('Use a current browser with WebAssembly and gzip streams, or run ./routeguard plan on your Mac.', '请用支持 WebAssembly 和 gzip 流的新版浏览器，或在 Mac 上运行 ./routeguard plan。');
       return;
     }
-    if (!globalThis.routeGuardPlan) return;
     const raw = $('domains').value;
-    const choice = globalThis.routeGuardPlan(host, raw.trim() ? raw : '', mask, !$('online').checked, explicit);
+    const down = !$('online').checked;
+    const loading = !globalThis.routeGuardPlan;
+    if (loading) {
+      // Sample results come from the build, and are valid only for the
+      // original list. Never guess what a typed or edited rule would do.
+      $('save').disabled = true;
+      $('count').textContent = t('Loading the rule engine…', '正在加载完整规则…');
+      if (raw !== samples.list || !Object.hasOwn(samples.cases, host)) {
+        route('');
+        $('result').textContent = t('Loading local rules…', '正在加载本地规则…');
+        $('match').textContent = '';
+        $('reason').textContent = t('Your edits will run on this device when the page finishes loading.', '下载完成后会在本机预演你输入的规则。');
+        return;
+      }
+    }
+    const choice = loading
+      ? samples.cases[host][mask | (down ? 8 : 0) | (explicit ? 16 : 0)]
+      : globalThis.routeGuardPlan(host, raw.trim() ? raw : '', mask, down, explicit);
     list = choice.domains || [];
-    $('custom').disabled = !master || !list.length;
-    $('count').textContent = list.length + t(' of 64 rules', ' / 64 条规则');
+    $('custom').disabled = !master || (!loading && !list.length);
+    if (!loading) $('count').textContent = list.length + t(' of 64 rules', ' / 64 条规则');
     $('save').disabled = !list.length;
     note('listError', localized(choice.error));
     note('hostError', localized(choice.hostError));
@@ -80,7 +97,9 @@
       blocked: t('Block this request', '拒绝这次连接'),
       system: t('Use the system route', '走系统默认线路')
     }[choice.route];
-    $('match').textContent = choice.matched
+    $('match').textContent = loading
+      ? t('Example · Loading custom rules…', '示例预演 · 正在加载自定义规则…')
+      : choice.matched
       ? groupLabel(choice.group) + '  ·  ' + t('Matched ', '命中 ') + choice.matched
       : t('No matching rule', '没有匹配的域名规则');
     $('reason').textContent = {
@@ -162,6 +181,10 @@
     await running;
     fail();
   }
-  function fail() { engineError = true; render(); }
-  boot().catch(fail);
+  function fail() {
+    engineError = true;
+    $('count').textContent = '';
+    render();
+  }
+  document.addEventListener('DOMContentLoaded', () => boot().catch(fail), { once:true });
 })();

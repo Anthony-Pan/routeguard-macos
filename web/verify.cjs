@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { tmpdir } = require('node:os');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 
 const root = path.join(__dirname,'..');
@@ -16,7 +16,7 @@ const zones = JSON.parse(fs.readFileSync(path.join(root,'browser/domains.json'),
 const read = (p,id) => p.locator(id).textContent();
 const state = p => p.locator('#map').getAttribute('data-state');
 
-async function browser(t) {
+async function browser(t, before) {
   const b = await chosen.launch();
   const p = await b.newPage({ viewport: {width:1280,height:900} });
   const errors = [];
@@ -25,12 +25,68 @@ async function browser(t) {
   t.after(async () => { await b.close(); assert.deepEqual(errors,[]); });
   await p.context().setOffline(true);
   p.setDefaultTimeout(6000);
+  if (before) await before(p);
   await p.goto(url+'?lang=en');
-  await p.waitForFunction(()=>document.getElementById('map').dataset.state);
+  if (before) return p;
+  await p.waitForFunction(()=>typeof globalThis.routeGuardPlan === 'function');
   assert.equal(await state(p),'tunnel');
   assert.equal(await p.evaluate(()=>{const ids=[...document.querySelectorAll('[id]')].map(x=>x.id);return ids.length===new Set(ids).size;}),true);
   return p;
 }
+
+test(engine+' · examples before Wasm, edited inputs and full engine agree', async t => {
+  const p = await browser(t, page => page.addInitScript(() => {
+    const instantiate = WebAssembly.instantiate;
+    const ready = new Promise(resolve => { window.unlock = resolve; });
+    WebAssembly.instantiate = async (...args) => {
+      await ready;
+      return instantiate(...args);
+    };
+  }));
+  assert.equal(await state(p), 'tunnel');
+  assert.equal(await p.isDisabled('#save'), true);
+  await p.uncheck('#custom');
+  assert.equal(await state(p), 'blocked');
+  await p.click('[data-host="news.example.net"]');
+  assert.equal(await state(p), 'system');
+  await p.selectOption('#mode','explicit');
+  assert.equal(await state(p), 'blocked');
+  await p.fill('#host', 'constructor');
+  assert.equal(await state(p), 'invalid');
+  await p.fill('#domains', 'news.example.net');
+  await p.click('[data-host="news.example.net"]');
+  assert.equal(await state(p), 'invalid');
+  await p.click('#language');
+  assert.match(await read(p,'#result'), /加载/);
+  await p.evaluate(() => window.unlock());
+  await p.waitForFunction(()=>typeof globalThis.routeGuardPlan === 'function');
+  assert.equal(await state(p), 'blocked');
+  assert.match(await read(p,'#match'), /news\.example\.net/);
+  assert.equal(await p.isDisabled('#save'), false);
+  await p.check('#custom');
+  assert.equal(await state(p), 'tunnel');
+  const samples = await p.evaluate(() => {
+    const {list,cases} = JSON.parse(document.getElementById('samples').textContent);
+    return Object.entries(cases).flatMap(([host,rows]) => rows.map((row,i) => {
+      const {domains,...live} = globalThis.routeGuardPlan(host,list,i&7,!!(i&8),!!(i&16));
+      return [row,live];
+    }));
+  });
+  assert.equal(samples.length,128);
+  for (const [row,live] of samples) assert.deepEqual(row,live);
+});
+
+test(engine+' · an engine failure never leaves a live-looking sample',async t=>{
+  const p = await browser(t,page => page.addInitScript(()=>{
+    WebAssembly.instantiate = () => Promise.reject(new Error('unavailable'));
+  }));
+  await p.waitForFunction(()=>document.getElementById('result').textContent.includes('unavailable'));
+  await p.click('[data-host="api.anthropic.com"]');
+  assert.equal(await state(p),'invalid');
+  assert.equal(await p.isDisabled('#save'),true);
+  await p.click('#language');
+  assert.match(await read(p,'#result'), /无法加载/);
+});
 
 test(engine+' · controls, matching, no network and export', async t => {
   const p = await browser(t);
@@ -130,4 +186,29 @@ test(engine+' · browser and native Go decisions match',async t=>{
   }
   assert.equal(count,3968);
   t.diagnostic(count+' offline decisions matched');
+  // Keep the trimmed web dependency in sync with the native public suffix
+  // table, including private hosting suffixes, wildcards and exceptions.
+  const policies = [
+    'com', 'co.uk', 'example.co.uk', 'github.io', 'team.github.io',
+    'foo.ck', 'www.ck', 'example.org', 'EXAMPLE.ORG.', 'example.invalid',
+    'example.local', 'city.kawasaki.jp', 'a.kawasaki.jp', 'blogspot.com',
+    'test.blogspot.com', 'example.org\napi.example.org', 'api.openai.com',
+    '192.0.2.21', 'example.org\n# comment\nexample.com', 'example..net'
+  ];
+  const testHost = 'api.example.org';
+  for (const list of policies) {
+    fs.writeFileSync(file,list,{mode:0o600});
+    const run = spawnSync(relay,['--plan','--json','--domains',file,testHost],{encoding:'utf8'});
+    assert.ifError(run.error);
+    assert.notEqual(run.status,null);
+    const {domains,...web} = await p.evaluate(([host,input]) =>
+      routeGuardPlan(host,input,7,false,false),[testHost,list]);
+    if (run.status === 0) {
+      assert.deepEqual(web,JSON.parse(run.stdout)[0],list);
+    } else {
+      assert.ok(web.error,list);
+      assert.ok(run.stderr.includes(web.error),list);
+    }
+  }
+  t.diagnostic(policies.length+' policy validations matched');
 });

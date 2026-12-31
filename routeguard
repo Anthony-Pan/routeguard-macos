@@ -323,7 +323,7 @@ offline_tests(){
   GOPROXY=off go test -race -count=1 -timeout 75s -mod=readonly ./core
   /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library tests/Rules.swift -o "$build/check-rules"
   "$build/check-rules"
-  /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library mac/State.swift mac/Health.swift tests/Controls.swift -o "$build/check-controls"
+  /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library mac/State.swift mac/Health.swift mac/MenuLanguage.swift tests/Controls.swift -o "$build/check-controls"
   "$build/check-controls"
   /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library mac/Guard.swift tests/暂停.swift -o "$build/check-claude-guard"
   "$build/check-claude-guard"

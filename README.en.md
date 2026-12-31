@@ -18,6 +18,12 @@ Open the [preview](https://anthony-pan.github.io/routeguard-macos/?lang=en). Tur
 
 The system route may include an existing VPN. The [local relay](core/main.go) does not retry failed tunnel requests on an ordinary connection. This holds only for traffic that reaches that relay. Apps can ignore proxy settings. Independent DNS, UDP, WebRTC, virtual machines and other profiles are outside this guarantee. **No device-wide kill switch or per-process routing is implied.** The preview cannot inspect your Mac, verify an exit IP or tell whether an application honors a proxy.
 
+## The menu bar
+
+<img src="docs/menu-en.png" width="340" alt="The native menu with Claude off and both other groups enabled, rendered with sample data.">
+
+The panel above uses sample data. The native menu follows your Mac’s preferred language, with English for non-Chinese locales. The Chrome popup follows its own browser language and includes a language switch. The command-line installer prints messages in Chinese. English commands are shown below.
+
 ## Build and check offline
 
 Use macOS, Xcode Command Line Tools and Go 1.26 or later. Build on your own Mac as a regular user. The first build downloads Go dependencies. The programs are ad hoc signed for local use. This repository includes no provider access, keys or signed installer.
@@ -57,7 +63,7 @@ Read through [recovery](#recovery) before changing anything. If a company policy
    ./routeguard import "$HOME/Downloads/your-profile.conf"
    ```
 
-2. For a **new installation**, the following command starts a per-user login agent with your list. Omit `--domains` and its path to use the built-in groups alone. The menu interface and status messages are in Simplified Chinese.
+2. For a **new installation**, the following command starts a per-user login agent with your list. Omit `--domains` and its path to use the built-in groups alone.
 
    ```sh
    ./routeguard install --domains "$HOME/Downloads/domains.routeguard.txt"
@@ -65,7 +71,7 @@ Read through [recovery](#recovery) before changing anything. If a company policy
    ```
 
 3. Connect one test client. For Chrome, open `chrome://extensions/` in a separate profile, enable developer mode and load `~/Library/Application Support/RouteGuard/browser` as an unpacked extension. Check its popup. Alternatively, for an application that supports system PAC, record the previous proxy settings and set automatic proxy configuration to `http://127.0.0.1:47870/route.pac`. Do not overwrite an existing policy. The local HTTP CONNECT relay listens on `127.0.0.1:47871`.
-4. Click **分流** in the menu bar. **全部线路** is the master switch. **自定义域名** controls the optional group. Switching off a group cancels pending dials and closes its open proxy connections. Use **测试线路** or **测试内置组** to probe enabled built-in sites. `./routeguard check` also makes real HTTPS requests to built-in sites only. These checks never automatically visit your custom domains.
+4. Click **Routes** (分流) in the menu bar. **All groups** is the master switch. **Custom domains** controls the optional group. Switching off a group cancels pending dials and closes its open proxy connections. Use **Test route** or **Test built-ins** to probe enabled built-in sites. `./routeguard check` also makes real HTTPS requests to built-in sites only. These checks never automatically visit your custom domains.
 5. Test a non-sensitive service you control. Check the intended path while enabled and verify failure on a new request with the group off. Do this without an active login or unsaved work. A successful probe does not verify all application traffic.
 
 Optional native process suspension is disabled by default. Read the [scope](docs/工作原理.md), [firewall notes](docs/防火墙.md) and [installation guide](docs/安装指南.md) before considering it. Use the software within your network authorization and applicable service terms.

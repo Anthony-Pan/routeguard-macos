@@ -28,7 +28,8 @@ async function refresh(install) {
   let ok = false;
   try { ok = await applyRules(install); } catch { /* 无法确认时显示警告 */ }
   await chrome.action.setBadgeBackgroundColor({color: ok ? '#0b7367' : '#ad432c'});
-  await chrome.action.setBadgeText({text: ok ? '规则' : '!'});
+  const caption = /^zh(?:[-_]|$)/i.test(chrome.i18n.getUILanguage()) ? '规则' : 'PAC';
+  await chrome.action.setBadgeText({text: ok ? caption : '!'});
   return ok;
 }
 

@@ -10,11 +10,14 @@
   p {margin: 10px 0}
   footer {font-size: 12px; opacity: .8}
   button {border: 0; border-radius: 7px; background: #066e62; color: white; padding: 7px 13px; margin-top: 12px; font: inherit}
+  header {display: flex; align-items: center; justify-content: space-between}
+  #language {background: transparent; color: inherit; padding: 3px; margin: 0; font-size: 12px; text-decoration: underline}
+  button:disabled {opacity: .55}
 </style>
-<strong>专线分流</strong>
+<header><strong>RouteGuard</strong><button id="language" lang="en" type="button">English</button></header>
 <h1 id="state" role="status">正在检查浏览器规则…</h1>
 <p id="detail"></p>
 <footer>这里检查当前浏览器配置。请在 Mac 菜单栏的「分流」中测试内置组。自定义域名需单独核实。</footer>
-<button id="apply" type="button">重新应用规则</button>
+<button id="apply" type="button" disabled>重新应用规则</button>
 <script src="status.js"></script>
 </html>

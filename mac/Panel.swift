@@ -37,7 +37,7 @@ struct Badge: Codable, Equatable {
 final class Preferences: ObservableObject {
   @Published private(set) var switches: Switches
   @Published private(set) var error: String?
-  @Published private(set) var mode = "正在启动"
+  @Published private(set) var mode = menuText("正在启动", "Starting")
   @Published private(set) var checking = false
   @Published private(set) var report: String?
   @Published private(set) var suspended = false
@@ -54,7 +54,10 @@ final class Preferences: ObservableObject {
     var state = saved ?? .closed
     if customCount == 0 { state.custom = false }
     switches = state
-    if saved == nil { error = "无法读取保存的开关状态，已阻断所有分组。" }
+    if saved == nil {
+      error = menuText("无法读取保存的开关状态，已阻断所有分组。",
+        "Could not read saved switches. All groups are blocked.")
+    }
   }
   func change(_ key: WritableKeyPath<Switches, Bool>, _ newValue: Bool) {
     var next = switches
@@ -69,7 +72,8 @@ final class Preferences: ObservableObject {
       switches = next
     } catch {
       switches = .closed
-      self.error = "无法保存，已临时阻断。请检查磁盘权限，重启后重新确认开关。"
+      self.error = menuText("无法保存，已临时阻断。请检查磁盘权限，重启后重新确认开关。",
+        "Could not save. Temporarily blocked. Check permissions and verify switches after restart.")
     }
     notify(switches.mask)
   }
@@ -88,7 +92,7 @@ final class Preferences: ObservableObject {
   }
   func verify() {
     guard relayOwned() else {
-      report = "请先检查本机代理进程"
+      report = menuText("请先检查本机代理进程", "Check the local relay first")
       return
     }
     guard online, !checking, switches.mask & 3 != 0 else { return }
@@ -138,7 +142,8 @@ final class Preferences: ObservableObject {
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
         self.report =
           results.failures.isEmpty
-          ? "内置组验证通过 · " + time : "未通过 · " + results.failures.sorted().joined(separator: ", ")
+          ? menuText("内置组验证通过 · ", "Built-in tests passed · ") + time
+          : menuText("未通过 · ", "Failed · ") + results.failures.sorted().joined(separator: ", ")
       }
     }
   }
@@ -155,6 +160,25 @@ private final class ProbeResults: @unchecked Sendable {
 struct Panel: View {
   @ObservedObject var model: Preferences
   let accent = Color(red: 0.03, green: 0.56, blue: 0.49)
+  private var testLabel: String {
+    if model.checking { return menuText("正在测试公开页面…", "Checking public pages…") }
+    if let report = model.report { return report }
+    if model.suspended { return menuText("Claude 已暂停", "Claude paused") }
+    if model.switches.mask == 4 {
+      return menuText("不自动访问自定义域名", "Custom sites are never probed")
+    }
+    return menuText("WireGuard 专线", "WireGuard tunnel")
+  }
+
+  private var footer: String {
+    if let error = model.error { return error }
+    if !model.switches.master {
+      return menuText("所有分组均已阻断。打开总开关即可恢复之前的选择。",
+        "All groups are blocked. Turn on All groups to restore your previous selection.")
+    }
+    return menuText("关闭分组会阻断该组的代理连接。关闭 Google 和 OpenAI 可能使 Codex 断线。",
+      "Turning off a group closes its proxy connections. Turning off Google & OpenAI may disconnect Codex.")
+  }
   func row(
     _ text: String, _ subtitle: String, _ icon: String, _ key: WritableKeyPath<Switches, Bool>,
     _ color: Color
@@ -186,7 +210,7 @@ struct Panel: View {
       HStack(spacing: 8) {
         Image(systemName: "shield.lefthalf.filled").font(.system(size: 17, weight: .semibold))
           .foregroundStyle(model.switches.mask == 0 ? Color.secondary : accent)
-        Text("专线分流").font(.system(size: 16, weight: .bold, design: .rounded))
+        Text(menuText("专线分流", "RouteGuard")).font(.system(size: 16, weight: .bold, design: .rounded))
         Spacer()
         Circle().fill(
           model.switches.mask == 0 ? Color.secondary : model.online ? accent : Color.orange
@@ -194,30 +218,30 @@ struct Panel: View {
         Text(model.mode).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
       }.padding(.vertical, 3)
       Divider()
-      row("全部线路", "总开关会保留分组选择", "power", \.master, accent)
+      row(menuText("全部线路", "All groups"), menuText("总开关会保留分组选择", "Keeps your group choices"),
+        "power", \.master, accent)
       Divider()
-      row("Claude", "桌面端、Duet、Code 和网页", "sparkle", \.claude, .orange)
-      row("Google 和 OpenAI", "搜索、邮箱、ChatGPT 和 Codex", "globe", \.other, .blue)
+      row("Claude", menuText("桌面端、Duet、Code 和网页", "Desktop, Duet, Code and web"),
+        "sparkle", \.claude, .orange)
+      row(menuText("Google 和 OpenAI", "Google & OpenAI"),
+        menuText("搜索、邮箱、ChatGPT 和 Codex", "Search, Gmail, ChatGPT and Codex"), "globe", \.other, .blue)
       if model.customCount > 0 {
-        row("自定义域名", "\(model.customCount) 条规则，包含子域名", "list.bullet", \.custom, accent)
+        row(menuText("自定义域名", "Custom domains"), menuText.ruleCount(model.customCount),
+          "list.bullet", \.custom, accent)
       }
       Divider()
       HStack {
-        Text(
-          model.checking
-            ? "正在测试公开页面…" : model.report ?? (model.suspended ? "Claude 已暂停" : model.switches.mask == 4 ? "不自动访问自定义域名" : "WireGuard 专线")
-        )
-        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
+        Text(testLabel).font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(.secondary).lineLimit(2)
         Spacer()
-        Button(model.customCount > 0 ? "测试内置组" : "测试线路") { model.verify() }.controlSize(.small)
+        Button(model.customCount > 0 ? menuText("测试内置组", "Test built-ins") : menuText("测试线路", "Test route")) {
+          model.verify()
+        }.controlSize(.small)
           .disabled(model.checking || !model.online || model.switches.mask & 3 == 0)
-          .help("只测试已开启的内置组，不访问自定义域名。")
+          .help(menuText("只测试已开启的内置组，不访问自定义域名。",
+            "Only probes enabled built-in groups. Never visits custom domains."))
       }.frame(height: 27)
-      Text(
-        model.error
-          ?? (model.switches.master
-            ? "关闭分组会阻断该组的代理连接。关闭 Google 和 OpenAI 可能使 Codex 断线。" : "所有分组均已阻断。打开总开关即可恢复之前的选择。")
-      )
+      Text(footer)
       .font(.system(size: 12)).foregroundStyle(model.error == nil ? Color.secondary : Color.orange)
       .fixedSize(horizontal: false, vertical: true).frame(minHeight: 34, alignment: .topLeading)
     }.padding(16).frame(width: 340, alignment: .leading)
@@ -237,10 +261,10 @@ final class MenuController: NSObject {
     item.autosaveName = "org.routeguard.macos.routes"
     item.isVisible = true
     if let b = item.button {
-      b.title = " 分流"
+      b.title = menuText(" 分流", " Routes")
       b.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
       b.imagePosition = .imageLeading
-      b.setAccessibilityLabel("专线开关")
+      b.setAccessibilityLabel(menuText("专线开关", "RouteGuard switches"))
       b.target = self
       b.action = #selector(show)
     }
@@ -275,13 +299,11 @@ final class MenuController: NSObject {
     last = new
     let symbol =
       m == 0 ? "shield.slash" : (available ? "shield.lefthalf.filled" : "exclamationmark.shield")
-    let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: "专线分流")
+    let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: menuText("专线分流", "RouteGuard"))
     icon?.isTemplate = true
     item.button?.image = icon
-    item.button?.toolTip =
-      "专线分流 · " + mode + "\nClaude " + (m & 1 != 0 ? "开" : "关") + " · Google 和 OpenAI "
-      + (m & 2 != 0 ? "开" : "关")
-      + (model.customCount > 0 ? " · 自定义 " + (m & 4 != 0 ? "开" : "关") : "")
+    item.button?.toolTip = menuText("专线分流 · ", "RouteGuard · ") + mode + "\n"
+      + menuText.summary(m, custom: model.customCount > 0)
     try? JSONEncoder().encode(new).write(to: record, options: .atomic)
   }
 }

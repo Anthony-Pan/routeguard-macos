@@ -30,17 +30,17 @@ let menu = MenuController(prefs, record: appRoot.appendingPathComponent("menu-st
 func refresh() {
   let state: String
   if prefs.switches.mask == 0 {
-    state = "已阻断"
+    state = menuText("已阻断", "Blocked")
   } else if guardState.blocked {
-    state = "已暂停"
+    state = menuText("已暂停", "Paused")
   } else if route.offline {
-    state = "无网络"
+    state = menuText("无网络", "Offline")
   } else if !route.installed {
-    state = "正在连接"
+    state = menuText("正在连接", "Connecting")
   } else if guardState.pauseCount > 0 && prefs.switches.claude {
-    state = "Claude 已暂停"
+    state = menuText("Claude 已暂停", "Claude paused")
   } else {
-    state = "按需连接"
+    state = menuText("按需连接", "On demand")
   }
   menu.display(state, route.accepted, guardState.pauseCount > 0, route.canConnect)
 }
