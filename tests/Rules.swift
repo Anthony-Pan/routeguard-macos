@@ -5,8 +5,9 @@ import JavaScriptCore
 @main struct RuleTest {
   static func main() throws {
     let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-    let code = try String(
-      contentsOf: root.appendingPathComponent("browser/route.pac"), encoding: .utf8)
+    let fixture = CommandLine.arguments.dropFirst().first
+    let pac = fixture.map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent("browser/route.pac")
+    let code = try String(contentsOf: pac, encoding: .utf8)
     guard code.utf8.allSatisfy({ $0 < 128 }) else {
       print("Chrome 的内嵌 PAC 只能使用 ASCII 字符。")
       exit(2)
@@ -34,6 +35,12 @@ import JavaScriptCore
       for other in ["not" + name, name + ".invalid"] { expect(other, "DIRECT") }
     }
     for local in ["localhost", "127.0.0.1", "example.org"] { expect(local, "DIRECT") }
-    print("通过：156 个目标、78 个相似域名和 3 个未代理目标。")
+    let selected = fixture == nil ? "DIRECT" : "PROXY 127.0.0.1:47871"
+    for host in ["docs.example.org", "API.DOCS.EXAMPLE.ORG.", "x.y.docs.example.org"] {
+      expect(host, selected)
+    }
+    expect("notdocs.example.org", "DIRECT")
+    expect("docs.example.org.net", "DIRECT")
+    print("通过：156 个目标、78 个相似域名、默认路线及自定义分组。")
   }
 }

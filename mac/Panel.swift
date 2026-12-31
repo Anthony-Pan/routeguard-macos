@@ -42,14 +42,18 @@ final class Preferences: ObservableObject {
   @Published private(set) var report: String?
   @Published private(set) var suspended = false
   let path: URL
+  let customCount: Int
   var notify: (UInt8) -> Void = { _ in }
   var online = false
   // 切换分组后，旧探测结果不再生效。
   private var testID = UUID()
-  init(_ url: URL) {
+  init(_ url: URL, customCount: Int) {
     path = url
+    self.customCount = customCount
     let saved = Switches.load(url)
-    switches = saved ?? .closed
+    var state = saved ?? .closed
+    if customCount == 0 { state.custom = false }
+    switches = state
     if saved == nil { error = "无法读取保存的开关状态，已阻断所有分组。" }
   }
   func change(_ key: WritableKeyPath<Switches, Bool>, _ newValue: Bool) {
@@ -87,7 +91,7 @@ final class Preferences: ObservableObject {
       report = "请先检查本机代理进程"
       return
     }
-    guard online, !checking, switches.mask != 0 else { return }
+    guard online, !checking, switches.mask & 3 != 0 else { return }
     let id = UUID()
     let mask = switches.mask
     testID = id
@@ -134,7 +138,7 @@ final class Preferences: ObservableObject {
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
         self.report =
           results.failures.isEmpty
-          ? "HTTPS 验证通过 · " + time : "未通过 · " + results.failures.sorted().joined(separator: ", ")
+          ? "内置组验证通过 · " + time : "未通过 · " + results.failures.sorted().joined(separator: ", ")
       }
     }
   }
@@ -194,22 +198,25 @@ struct Panel: View {
       Divider()
       row("Claude", "桌面端、Duet、Code 和网页", "sparkle", \.claude, .orange)
       row("Google 和 OpenAI", "搜索、邮箱、ChatGPT 和 Codex", "globe", \.other, .blue)
+      if model.customCount > 0 {
+        row("自定义域名", "\(model.customCount) 条规则，包含子域名", "list.bullet", \.custom, accent)
+      }
       Divider()
       HStack {
         Text(
           model.checking
-            ? "正在测试公开页面…" : model.report ?? (model.suspended ? "Claude 已暂停" : "WireGuard 专线")
+            ? "正在测试公开页面…" : model.report ?? (model.suspended ? "Claude 已暂停" : model.switches.mask == 4 ? "不自动访问自定义域名" : "WireGuard 专线")
         )
         .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
         Spacer()
-        Button("测试线路") { model.verify() }.controlSize(.small)
-          .disabled(model.checking || !model.online || model.switches.mask == 0)
-          .help("只测试已开启分组的公开页面，不使用登录信息。")
+        Button(model.customCount > 0 ? "测试内置组" : "测试线路") { model.verify() }.controlSize(.small)
+          .disabled(model.checking || !model.online || model.switches.mask & 3 == 0)
+          .help("只测试已开启的内置组，不访问自定义域名。")
       }.frame(height: 27)
       Text(
         model.error
           ?? (model.switches.master
-            ? "关闭分组会阻断该组的代理连接。关闭 Google 和 OpenAI 可能使 Codex 断线。" : "两个分组都已阻断。打开总开关即可恢复之前的选择。")
+            ? "关闭分组会阻断该组的代理连接。关闭 Google 和 OpenAI 可能使 Codex 断线。" : "所有分组均已阻断。打开总开关即可恢复之前的选择。")
       )
       .font(.system(size: 12)).foregroundStyle(model.error == nil ? Color.secondary : Color.orange)
       .fixedSize(horizontal: false, vertical: true).frame(minHeight: 34, alignment: .topLeading)
@@ -274,6 +281,7 @@ final class MenuController: NSObject {
     item.button?.toolTip =
       "专线分流 · " + mode + "\nClaude " + (m & 1 != 0 ? "开" : "关") + " · Google 和 OpenAI "
       + (m & 2 != 0 ? "开" : "关")
+      + (model.customCount > 0 ? " · 自定义 " + (m & 4 != 0 ? "开" : "关") : "")
     try? JSONEncoder().encode(new).write(to: record, options: .atomic)
   }
 }

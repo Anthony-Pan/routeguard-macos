@@ -85,7 +85,7 @@ final class RouteProcess {
   var offline: Bool { blocked || !reachable }
   func apply(_ value: UInt8) {
     let prior = mask
-    mask = value & 3
+    mask = value <= 7 ? value : 0
     if prior & 1 != mask & 1 { health.invalidate() }
     if prior != mask || !installed { sendPolicy() }
   }
@@ -188,7 +188,7 @@ final class RouteProcess {
         }
         for byte in data {
           switch byte {
-          case 65...68: self.accepted = byte - 65
+          case 65...72: self.accepted = byte - 65
           case 48, 49: self.health.reply(byte == 49, at: ProcessInfo.processInfo.systemUptime)
           default: self.stop()
           }

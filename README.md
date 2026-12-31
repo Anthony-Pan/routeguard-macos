@@ -1,6 +1,16 @@
-# RouteGuard macOS · 让 Claude 直连指定的 VPN
+# RouteGuard macOS · 按域名分流，单独关断连接
 
-**打开 Claude，不用先开全局 VPN。** 配好 RouteGuard 后，已接入且匹配规则的 Claude 请求只走指定的 WireGuard 专线。**专线不通，本机代理就拒绝转发，不会改走普通网络。**
+让选中的 HTTPS 请求走一条自备的 WireGuard 专线。关掉一组时，本机代理会断开这组已有的连接并拒绝新请求，其他已开启的组可以继续工作。
+
+[**在浏览器里试分流**](https://anthony-pan.github.io/routeguard-macos/?lang=zh) · [自定义域名](docs/自定义分流.md) · [安装和恢复](docs/安装指南.md) · [下载源码与离线版](https://github.com/Anthony-Pan/routeguard-macos/releases) · [English](README.en.md)
+
+[![离线分流演示。示例域名经过独立的自定义开关，旁边还可以控制 Claude 和 Google、OpenAI 两个内置组。](docs/preview-zh.png)](https://anthony-pan.github.io/routeguard-macos/?lang=zh)
+
+## 用一分钟试试
+
+打开[预演](https://anthony-pan.github.io/routeguard-macos/?lang=zh)，关掉「自定义域名」。示例里的 `api.docs.example.org` 会被拒绝。再点 Claude，你会看到它仍能走专线。关掉「专线可用」，匹配的请求会失败。选择「未列出」，切换自动和显式代理，就能看到两种接入方式的差别。
+
+预演和 Mac 客户端共用[分流规则](core/rules.go)，可以离线运行，支持导出自己写的域名清单。**预演不会访问输入的网站，也不代表你的设备已接入。** 实际部署需要自备 WireGuard 配置。保护范围限于交给本机代理的连接，不能保证整台 Mac 的流量都经过它。
 
 ## 为什么要给 Claude 单独配一条线路？
 
@@ -33,11 +43,12 @@ RouteGuard 用你提供的 [WireGuard 配置](docs/获取配置.md)，通过 Wi-
 
 | 开关 | 开启时 | 关闭时 |
 | --- | --- | --- |
-| 全部线路 | 按两个分组各自的选择转发 | 拒绝两组的新请求，断开两组已有的代理连接，记住原分组选择 |
+| 全部线路 | 按各分组的选择转发 | 拒绝所有组的新请求，断开已有的代理连接，记住原分组选择 |
 | Claude | 包括 Claude、Anthropic 网页及客户端使用的已列域名 | 仅阻断这一组的代理连接 |
 | Google 和 OpenAI | 包括搜索、登录、Gmail、Drive、Gemini、YouTube、ChatGPT、Codex 和相关接口 | 仅阻断这一组的代理连接，正在工作的 Codex 也可能掉线 |
+| 自定义域名（可选） | 最多 64 个域名及其子域名 | 仅阻断自定义组 |
 
-两组共用同一份配置。只有来自已接入程序、匹配[域名清单](browser/domains.json)的 HTTPS 请求才能通过本机代理。其他域名在自动代理规则里使用系统默认网络，可能经过现有 VPN。域名按完整名称和子域名匹配，`example-claude.ai` 不会被当成 `claude.ai`。
+所有组共用同一份配置。只有来自已接入程序、匹配[内置清单](browser/domains.json)或[自定义规则](docs/自定义分流.md)的 HTTPS CONNECT 请求（端口 443）才能通过本机代理。其他域名在自动代理规则里使用系统默认网络，可能经过现有 VPN。域名按完整名称和子域名匹配，`example-claude.ai` 不会被当成 `claude.ai`。
 
 **关掉开关不会把已接入的目标请求改为直连。** 线路不通时，本机代理拒绝请求。没有接入的应用、忽略代理的进程、其他浏览器资料、系统解析、虚拟机和独立的 UDP 连接仍有自己的网络路径。读完[保护范围](docs/工作原理.md)再决定是否使用。
 
@@ -56,9 +67,17 @@ cd routeguard-macos
 
 看到「离线测试与临时目录安装预演完成」后，按[安装指南](docs/安装指南.md)继续。此时还没有载入登录项，也没有更改网络。不要把个人配置放进仓库。
 
+也可以在安装前使用终端做离线预演。以下命令模拟隧道不可用，预期第一项为 `blocked`，第二项为 `system`。
+
+```sh
+./routeguard plan --offline chatgpt.com news.example.net
+```
+
 ## 使用前须知
 
 - 本仓库提供源代码和测试。没有节点、账号、订阅、密钥或可直接安装的签名应用。
 - VPN 服务商仍可能更换出口 IP。程序不能改变账户资格、隐藏设备信息或关闭客户端内的设备检查。请遵守适用规则及服务条款，并确认 [Anthropic](https://www.anthropic.com/legal/supported-regions) 和 [OpenAI](https://help.openai.com/en/articles/7947663-chatgpt-supported-countries) 的服务范围。
 - 本项目与文中提及的厂商没有隶属关系。提交反馈前请读[安全与隐私](SECURITY.md)。
 - 项目使用 [MIT 许可证](LICENSE)，附[中文译文](docs/许可证中文译文.md)。
+
+预演工具的构建方法、第三方许可和浏览器对照测试见[开发说明](web/README.md)。本次开发与测试使用了 Codex。

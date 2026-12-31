@@ -17,85 +17,6 @@ import (
 	"time"
 )
 
-type family uint8
-
-const (
-	unknown family = iota
-	anthropic
-	openAI
-	google
-)
-
-// 浏览器规则由同一份清单校验。新增域名时同步修改 browser 下的文件。
-var zoneMap = map[string]family{
-	"claude.ai":             anthropic,
-	"claude.com":            anthropic,
-	"anthropic.com":         anthropic,
-	"claudeusercontent.com": anthropic,
-	"claudemcpcontent.com":  anthropic,
-	"claude.site":           anthropic,
-	"openai.com":            openAI,
-	"chatgpt.com":           openAI,
-	"oaistatic.com":         openAI,
-	"oaiusercontent.com":    openAI,
-	"chat.com":              openAI,
-	"oaistatsig.com":        openAI,
-	"cdn.openaimerge.com":   openAI,
-	"google.com":            google,
-	"google.com.hk":         google,
-	"google.cn":             google,
-	"g.cn":                  google,
-	"google.com.tw":         google,
-	"google.co.jp":          google,
-	"google.co.uk":          google,
-	"google.com.sg":         google,
-	"googleapis.com":        google,
-	"googleusercontent.com": google,
-	"gstatic.com":           google,
-	"gstatic.cn":            google,
-	"googleapis.cn":         google,
-	"googlevideo.com":       google,
-	"googlehosted.com":      google,
-	"g.co":                  google,
-	"goo.gl":                google,
-	"gmail.com":             google,
-	"googlemail.com":        google,
-	"youtube.com":           google,
-	"youtube-nocookie.com":  google,
-	"youtu.be":              google,
-	"ytimg.com":             google,
-	"ggpht.com":             google,
-	"ai.google":             google,
-	"gemini.google":         google,
-}
-
-func service(host string) family {
-	for {
-		if k, ok := zoneMap[host]; ok {
-			return k
-		}
-		i := strings.IndexByte(host, '.')
-		if i < 0 {
-			return unknown
-		}
-		host = host[i+1:]
-	}
-}
-
-var validLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
-
-func allowed(s string) bool {
-	if len(s) == 0 || len(s) > 253 {
-		return false
-	}
-	for _, l := range strings.Split(s, ".") {
-		if !validLabel.MatchString(l) {
-			return false
-		}
-	}
-	return service(s) != unknown
-}
-
 var validDevice = regexp.MustCompile("^en[0-9]+$")
 
 // 只选择当前有缺省路由的物理接口。无法确认时停止建连。
@@ -341,10 +262,10 @@ func handleLimited(c net.Conn, dial backend, capacity *limits) {
 	<-done
 }
 
-// 三组容量独立，避免单个下载任务占满全部连接。
+// 四组容量独立，避免单个下载任务占满全部连接。
 const activeLimit = 128
 const queueLimit = 12
-const maxPending = 3*(activeLimit+queueLimit) + 32
+const maxPending = 4*(activeLimit+queueLimit) + 32
 
 type pool struct {
 	live    chan struct{}
@@ -376,11 +297,11 @@ func (p *pool) acquire() bool {
 func (p *pool) release() { <-p.live }
 
 type limits struct {
-	claude, openai, google *pool
-	guard                  *gate
+	claude, openai, google, extra *pool
+	guard                         *gate
 }
 
-func newLimits() *limits { return &limits{newPool(), newPool(), newPool(), nil} }
+func newLimits() *limits { return &limits{newPool(), newPool(), newPool(), newPool(), nil} }
 func (l *limits) forHost(host string) *pool {
 	switch service(host) {
 	case anthropic:
@@ -389,12 +310,14 @@ func (l *limits) forHost(host string) *pool {
 		return l.openai
 	case google:
 		return l.google
+	case custom:
+		return l.extra
 	default:
 		return nil
 	}
 }
 
-// 两组开关只使用一个 WireGuard 会话和一个隧道内解析器。
+// 所有分组只使用一个 WireGuard 会话和一个隧道内解析器。
 type routes struct{ only *session }
 
 func unified(file string) routes { return routes{&session{file: file, label: "WireGuard"}} }
@@ -451,14 +374,59 @@ func serveGuarded(listener net.Listener, dial backend, g *gate) error {
 	}
 }
 
-// 外部命令只接受配置检查或本机服务。核心没有“不经隧道转发”的模式。
+// 策略预演只读本地规则。核心没有“不经隧道转发”的模式。
 func run() error {
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "--plan":
+			return plan(os.Args[2:], os.Stdout)
+		case "--pac":
+			if len(os.Args) != 2 {
+				return errRules
+			}
+			_, err := os.Stdout.Write(renderPAC(nil))
+			return err
+		case "--check-domains":
+			if len(os.Args) != 3 {
+				return errList
+			}
+			_, err := readDomains(os.Args[2])
+			return err
+		case "--write-policy":
+			if len(os.Args) != 3 && len(os.Args) != 4 {
+				return errRules
+			}
+			var names []string
+			if len(os.Args) == 4 {
+				var err error
+				names, err = readDomains(os.Args[3])
+				if err != nil {
+					return err
+				}
+			}
+			return writePolicy(os.Args[2], names)
+		case "--verify-policy":
+			if len(os.Args) != 3 {
+				return errRules
+			}
+			_, err := installedPolicy(os.Args[2])
+			return err
+		}
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--validate" {
 		_, err := readConfig(os.Args[2])
 		return err
 	}
 	if len(os.Args) != 2 || os.Args[1] != "--serve" {
 		return invalid
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		return errRules
+	}
+	zoneMap, err = installedPolicy(filepath.Dir(binary))
+	if err != nil {
+		return err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {

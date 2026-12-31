@@ -22,7 +22,10 @@ cat <<'HELP'
   ./routeguard 构建                       编译本地程序
   ./routeguard 离线测试                   执行回环、开关和域名测试
   ./routeguard 导入 "/路径/节点.conf"       验证并保存到当前用户的私有目录
-  ./routeguard 安装 [--暂停客户端]          安装并启动登录项
+  ./routeguard 预演 [--domains FILE] HOST…  离线查看域名分流，不发起连接
+  ./routeguard 安装 [--domains FILE] [--暂停客户端]   安装并启动登录项
+  ./routeguard plan [--domains FILE] [--offline] [--off custom] [--explicit] [--json] HOST…
+  English aliases: build, test, import, install, status, check, menu, stop, start, uninstall
   ./routeguard 状态                       核对进程、端口、分组和配置权限
   ./routeguard 打开菜单                   显示菜单栏控制面板
   ./routeguard 检测                       只通过专线测试已开启组的公开网页
@@ -127,14 +130,20 @@ write_agent(){
   /usr/bin/plutil -lint -s "$output"
 }
 stage(){
-  local dst="$1" plist="$2" extra="${3:-}"
+  local dst="$1" plist="$2" extra="${3:-}" list="${4:-}"
   [[ ! -e "$dst" && ! -L "$dst" && ! -e "$plist" && ! -L "$plist" ]] || die "目标已存在。请先检查旧安装。"
   /bin/mkdir -m 700 "$dst"
   /usr/bin/install -m 700 "$build/RouteGuard" "$build/RouteGuardRelay" "$dst/"
-  /usr/bin/install -m 600 browser/route.pac "$dst/route.pac"
   /bin/mkdir -m 700 "$dst/browser"
-  /usr/bin/install -m 600 browser/{manifest.json,route.pac,worker.js,status.js,status.html} "$dst/browser/"
-  print -r -- '{"master":true,"claude":true,"other":true}' > "$dst/switches.json"
+  /usr/bin/install -m 600 browser/{manifest.json,worker.js,status.js,status.html} "$dst/browser/"
+  if [[ -n "$list" ]]; then
+    "$dst/RouteGuardRelay" --write-policy "$dst" "$list"
+    print -r -- '{"master":true,"claude":true,"other":true,"custom":true}' > "$dst/switches.json"
+  else
+    "$dst/RouteGuardRelay" --write-policy "$dst"
+    print -r -- '{"master":true,"claude":true,"other":true,"custom":false}' > "$dst/switches.json"
+  fi
+  "$dst/RouteGuardRelay" --verify-policy "$dst"
   if [[ "$extra" == "--暂停客户端" ]]; then print -r -- "1" > "$dst/pause-native"; fi
   print -r -- "$marker" > "$dst/installed-by-routeguard"
   write_agent "$plist" "$dst"
@@ -154,12 +163,13 @@ ready(){
   [[ "$current" == <-> && "$(/usr/bin/plutil -extract pid raw "$app/menu-state.json" 2>/dev/null)" == "$current" ]] || return 1
   accepted=$(/usr/bin/plutil -extract applied raw "$app/menu-state.json" 2>/dev/null) || return 1
   expected=$(/usr/bin/plutil -extract selected raw "$app/menu-state.json" 2>/dev/null) || return 1
-  [[ "$accepted" == [0123] && "$accepted" == "$expected" ]] || return 1
+  [[ "$accepted" == [0-7] && "$accepted" == "$expected" ]] || return 1
 }
 launch(){
   owned
   check_file "$cfg"
   "$app/RouteGuardRelay" --validate "$cfg"
+  "$app/RouteGuardRelay" --verify-policy "$app"
   if ! is_loaded; then
     check_ports
     /bin/launchctl bootstrap "$domain" "$agent"
@@ -182,8 +192,25 @@ shutdown(){
   if [[ -f "$app/pause-native" && -f "$app/paused.json" ]]; then "$app/RouteGuard" --resume; fi
 }
 install_app(){
-  [[ $# == 0 || ( $# == 1 && "$1" == "--暂停客户端" ) ]] || die "可选参数只有 --暂停客户端"
+  local list="" pause=""
+  while (( $# )); do
+    case "$1" in
+      --暂停客户端|--pause-clients)
+        [[ -z "$pause" ]] || die "暂停参数重复。"
+        pause="--暂停客户端"; shift ;;
+      --domains)
+        (( $# >= 2 )) && [[ -z "$list" && -n "$2" ]] || die "请提供一份域名清单。"
+        list="$2"
+        [[ "$list" == /* ]] || list="$initial/$list"
+        list=${list:a}
+        check_file "$list"
+        [[ "$list" != "$root/"* && "${list:A}" != "$root/"* ]] || die "请把个人域名清单保存在仓库外。"
+        shift 2 ;;
+      *) die "安装参数为 --domains 清单路径 和 --暂停客户端，均可省略。" ;;
+    esac
+  done
   check_build
+  if [[ -n "$list" ]]; then "$build/RouteGuardRelay" --check-domains "$list"; fi
   check_file "$cfg"
   "$build/RouteGuardRelay" --validate "$cfg"
   if is_loaded; then die "本用户已有同名服务。"; fi
@@ -191,7 +218,7 @@ install_app(){
   /bin/mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Application Support"
   check_folder "$HOME/Library/LaunchAgents"
   check_folder "$HOME/Library/Application Support"
-  stage "$app" "$agent" "${1:-}"
+  stage "$app" "$agent" "$pause" "$list"
   launch
   note "尚需手动选择浏览器扩展或 macOS 自动代理，见 docs/安装指南.md。"
 }
@@ -211,7 +238,7 @@ uninstall_app(){
   /bin/rm -f "$agent"
   /bin/rm -f "$app/browser/"{manifest.json,route.pac,worker.js,status.js,status.html}
   /bin/rmdir "$app/browser" 2>/dev/null || true
-  /bin/rm -f "$app/"{RouteGuard,RouteGuardRelay,route.pac,switches.json,menu-state.json,paused.json,pause-native,installed-by-routeguard}
+  /bin/rm -f "$app/"{RouteGuard,RouteGuardRelay,route.pac,custom.txt,switches.json,menu-state.json,paused.json,pause-native,installed-by-routeguard}
   /bin/rmdir "$app" 2>/dev/null || note "目录中另有文件，已保留。"
   note "卸载完成。防火墙规则和私有配置由你单独处理。"
 }
@@ -223,11 +250,14 @@ applied(){
 show_state(){
   local m
   m=$(applied)
-  [[ "$m" == [0123] ]] || die "尚无生效状态。"
+  [[ "$m" == [0-7] ]] || die "尚无生效状态。"
   "$app/RouteGuardRelay" --validate "$cfg"
   note "配置格式与权限检查通过，两个端口由本工具监听。"
   if (( m & 1 )); then note "Claude 分组已开启"; else note "Claude 分组已阻断"; fi
   if (( m & 2 )); then note "Google 和 OpenAI 分组已开启"; else note "Google 和 OpenAI 分组已阻断"; fi
+  if [[ -s "$app/custom.txt" ]]; then
+    if (( m & 4 )); then note "自定义域名已开启"; else note "自定义域名已阻断"; fi
+  fi
   if [[ -f "$app/pause-native" ]]; then note "原生客户端暂停保护已开启"; else note "原生客户端暂停保护未开启"; fi
   note "这一步仅检查本机状态。执行 ./routeguard 检测 可验证实际 HTTPS 请求。"
 }
@@ -235,7 +265,8 @@ typeset -r policy='(version 1) (allow default) (deny network-outbound (remote ip
 check_public(){
   local m
   m=$(applied)
-  [[ "$m" == [123] ]] || die "所有分组均已阻断，未发出请求。"
+  (( m & 3 )) || die "没有开启的内置组。不会自动访问自定义域名。"
+  if [[ -s "$app/custom.txt" ]]; then note "只检测内置组，不访问自定义域名。"; fi
   local -a sites
   sites=()
   if (( m & 1 )); then sites+=(claude.ai www.anthropic.com); fi
@@ -305,6 +336,17 @@ offline_tests(){
     [[ "$(/usr/bin/plutil -extract ProgramArguments.0 raw "$tmp/模拟启动项.plist")" == "$tmp/模拟程序/RouteGuard" ]]
     [[ -f "$tmp/模拟程序/pause-native" ]]
     /usr/bin/cmp "$tmp/模拟程序/route.pac" "$tmp/模拟程序/browser/route.pac"
+    /usr/bin/cmp browser/route.pac "$tmp/模拟程序/route.pac"
+    print -r -- 'docs.example.org' > "$tmp/自定义.txt"
+    stage "$tmp/分流程序" "$tmp/自定义项.plist" "" "$tmp/自定义.txt"
+    "$tmp/分流程序/RouteGuardRelay" --verify-policy "$tmp/分流程序"
+    [[ "$(/usr/bin/plutil -extract custom raw "$tmp/分流程序/switches.json")" == true ]]
+    "$build/check-rules" "$tmp/分流程序/route.pac"
+    "$root/routeguard" plan --domains "$tmp/自定义.txt" --json api.docs.example.org example.org > "$tmp/预演.json"
+    [[ "$(/usr/bin/plutil -extract 0.route raw "$tmp/预演.json")" == tunnel ]]
+    [[ "$(/usr/bin/plutil -extract 1.route raw "$tmp/预演.json")" == system ]]
+    "$root/routeguard" plan --domains "$tmp/自定义.txt" --off custom --json docs.example.org > "$tmp/预演.json"
+    [[ "$(/usr/bin/plutil -extract 0.route raw "$tmp/预演.json")" == blocked ]]
     /usr/bin/codesign --verify --strict "$tmp/模拟程序/RouteGuard"
     /usr/bin/codesign --verify --strict "$tmp/模拟程序/RouteGuardRelay"
   } always {
@@ -314,17 +356,18 @@ offline_tests(){
 }
 case "${1:-帮助}" in
   帮助|-h|--help) usage ;;
-  构建) compile ;;
-  离线测试) offline_tests ;;
-  导入) shift; import_config "$@" ;;
-  安装) shift; install_app "$@" ;;
-  启动) launch ;;
-  停止) shutdown; note "已停止，下一次登录时仍会自动启动。" ;;
-  状态) show_state ;;
-  检测) check_public ;;
+  构建|build) compile ;;
+  预演|plan) shift; check_build; cd "$initial"; exec "$build/RouteGuardRelay" --plan "$@" ;;
+  离线测试|test) offline_tests ;;
+  导入|import) shift; import_config "$@" ;;
+  安装|install) shift; install_app "$@" ;;
+  启动|start) launch ;;
+  停止|stop) shutdown; note "已停止，下一次登录时仍会自动启动。" ;;
+  状态|status) show_state ;;
+  检测|check) check_public ;;
   防火墙规则) show_rules ;;
   claude|桌面版|Duet) limited "$@" ;;
-  打开菜单) owned; is_loaded || die "请先启动服务。"; /usr/bin/xcrun swift -e 'import Foundation; DistributedNotificationCenter.default().postNotificationName(.init("org.routeguard.macos.showControls"),object:nil,userInfo:nil,deliverImmediately:true)' ;;
-  卸载) uninstall_app ;;
+  打开菜单|menu) owned; is_loaded || die "请先启动服务。"; /usr/bin/xcrun swift -e 'import Foundation; DistributedNotificationCenter.default().postNotificationName(.init("org.routeguard.macos.showControls"),object:nil,userInfo:nil,deliverImmediately:true)' ;;
+  卸载|uninstall) uninstall_app ;;
   *) usage; exit 2 ;;
 esac

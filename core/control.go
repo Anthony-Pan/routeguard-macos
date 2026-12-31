@@ -34,7 +34,7 @@ func checkPath(s *session) bool {
 	return false
 }
 
-// 私有管道传递两位开关和探测请求。父进程退出后立即终止转发。
+// 私有管道传递三位开关和探测请求。父进程退出后立即终止转发。
 func control(s *session, g *gate) {
 	var b [1]byte
 	busy := make(chan struct{}, 1)
@@ -48,7 +48,7 @@ func control(s *session, g *gate) {
 		if _, e := io.ReadFull(os.Stdin, b[:]); e != nil {
 			os.Exit(0)
 		}
-		if b[0] < 4 {
+		if b[0] <= allGroups {
 			g.set(b[0])
 
 			send('A' + b[0])
@@ -56,7 +56,7 @@ func control(s *session, g *gate) {
 				go func() {
 					s.mu.Lock()
 					defer s.mu.Unlock()
-					if !g.enabled(3) && s.live != nil {
+					if !g.enabled(allGroups) && s.live != nil {
 						s.live.dev.Close()
 						s.live = nil
 					}

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@DIGEST@@' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#f7f8f4">
+<title>RouteGuard · Preview domain split tunneling on macOS</title>
+<meta name="description" content="Try a WireGuard split routing policy offline. See which HTTPS requests use the tunnel, get blocked or keep the system route. Export a custom list for RouteGuard on Mac.">
+<meta property="og:title" content="RouteGuard · Where will this request go?">
+<meta property="og:description" content="Switch off one group, simulate tunnel loss, or try your own domain list. Runs locally using the same Go rules as the macOS client.">
+<meta property="og:image" content="https://anthony-pan.github.io/routeguard-macos/preview.png">
+<meta property="og:url" content="https://anthony-pan.github.io/routeguard-macos/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23056959' d='M16 1 3 6v10q0 9 13 15 13-6 13-15V6Z'/%3E%3Cpath stroke='white' stroke-width='3' fill='none' d='M9 18h4q3 0 4-4t6-3M14 18l8 3'/%3E%3C/svg%3E">
+<style>@@STYLE@@</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true">
+  <symbol id="brand" viewBox="0 0 40 44">
+    <path fill="#076b59" stroke="none" d="M20 1 2 8v12q0 14 18 23 18-9 18-23V8Z"/>
+    <path d="M10 22h5c7 0 4-8 11-8h3M15 22c7 0 4 7 11 7h3" stroke="#c1f194" stroke-width="3.2"/>
+    <circle cx="10" cy="22" r="3.2" fill="#fff" stroke="none"/>
+    <circle cx="29" cy="14" r="2.8" fill="#fff" stroke="none"/>
+    <circle cx="29" cy="29" r="2.8" fill="#fff" stroke="none"/>
+  </symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+  <symbol id="tunnel" viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6"/></symbol>
+  <symbol id="blocked" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="system" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3q-8 9 0 18 8-9 0-18Z"/></symbol>
+  <symbol id="device" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="1.5"/><path d="M2 20h20M9 9l2 2-2 2m4 0h2"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+  <symbol id="resetIcon" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 9a9 9 0 1 1 1 8"/></symbol>
+</svg>
+<header class="wrap">
+  <div class="wordmark"><svg aria-hidden="true"><use href="#brand"/></svg>RouteGuard</div>
+  <nav>
+    <a class="docs" id="guide" href="https://github.com/Anthony-Pan/routeguard-macos/blob/main/README.en.md" data-zh="安装指南">Mac guide</a>
+    <button id="language" type="button" lang="zh-CN">中文</button>
+    <a class="repo" href="https://github.com/Anthony-Pan/routeguard-macos">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+  </nav>
+</header>
+<main class="wrap">
+  <h1 data-zh="这个域名走哪条线路？">Where will this request go?</h1>
+  <p class="intro" data-zh="离线预演 Mac 上的 HTTPS 分流。这里不访问输入的网站，也不读取或改动你的网络设置。">Simulate HTTPS routing on your Mac. No site visits, DNS lookups or changes to your network settings.</p>
+  <div class="bench">
+    <section class="left">
+      <label for="host" data-zh="测试域名">Test a domain</label>
+      <div class="inputline">
+        <svg aria-hidden="true"><use href="#system"/></svg>
+        <input id="host" type="text" value="api.docs.example.org" maxlength="260" spellcheck="false" autocapitalize="none" autocomplete="off" inputmode="url" aria-describedby="hostError">
+        <span>HTTPS · 443</span>
+      </div>
+      <p class="error" id="hostError" role="alert" hidden></p>
+      <div class="examples" aria-label="Sample domains">
+        <button class="sample" data-host="api.docs.example.org" data-zh="自定义示例">Custom example</button>
+        <button class="sample" data-host="api.anthropic.com">Claude</button>
+        <button class="sample" data-host="chatgpt.com">ChatGPT</button>
+        <button class="sample" data-host="news.example.net" data-zh="未列出">Unlisted</button>
+      </div>
+      <div class="map" id="map">
+        <div class="result" aria-live="polite" role="status">
+          <h2 id="result" data-zh="正在加载本地规则…">Loading local rules…</h2>
+          <div id="match"></div>
+        </div>
+        <div class="diagram" aria-hidden="true">
+          <div class="source"><svg><use href="#device"/></svg><span id="client">PAC</span></div>
+          <svg class="rails" viewBox="0 0 300 210" preserveAspectRatio="none">
+            <path class="rail system" d="M0 105 H94 C160 105 150 175 218 175 H300"/>
+            <path class="rail tunnel" d="M0 105 H94 C160 105 150 35 218 35 H300"/>
+            <path class="rail blocked" d="M0 105 H300"/>
+            <path id="active"/>
+          </svg>
+          <div class="stops">
+            <div data-stop="tunnel"><svg><use href="#tunnel"/></svg><span>WireGuard</span></div>
+            <div data-stop="blocked"><svg><use href="#blocked"/></svg><span data-zh="拒绝连接">Blocked</span></div>
+            <div data-stop="system"><svg><use href="#system"/></svg><span data-zh="系统默认">System route</span></div>
+          </div>
+        </div>
+        <p id="reason" data-zh="更改右侧开关，观察分流结果。">Change a switch to see how the route changes.</p>
+      </div>
+    </section>
+    <section class="controls">
+      <div class="bar"><h2 data-zh="模拟设置">Simulation</h2>
+        <button class="reset" type="button" id="reset"><svg aria-hidden="true"><use href="#resetIcon"/></svg><span data-zh="重置开关">Reset switches</span></button>
+      </div>
+      <label for="mode" data-zh="接入方式">Client mode</label>
+      <select id="mode">
+        <option value="pac" data-zh="自动代理（PAC）">Automatic proxy (PAC)</option>
+        <option value="explicit" data-zh="显式代理（全部交给本机）">Explicit proxy (send all)</option>
+      </select>
+      <label class="switch major"><span data-zh="专线可用">Tunnel available</span><input type="checkbox" id="online" role="switch" checked></label>
+      <label class="switch"><span data-zh="全部分组">All groups</span><input type="checkbox" id="master" role="switch" checked></label>
+      <label class="switch group"><span>Claude</span><input type="checkbox" id="claude" role="switch" checked></label>
+      <label class="switch group"><span data-zh="Google 和 OpenAI">Google &amp; OpenAI</span><input type="checkbox" id="other" role="switch" checked></label>
+      <label class="switch group"><span data-zh="自定义域名">Custom domains</span><input type="checkbox" id="custom" role="switch" checked></label>
+      <p class="hint" data-zh="试试关闭「自定义域名」，然后点 Claude。两组共用同一条隧道，开关互相独立。">Turn off Custom domains, then select Claude. Each group has its own switch on one shared tunnel.</p>
+    </section>
+  </div>
+  <section class="custom-list">
+    <div>
+      <h2 data-zh="自己的分流清单">Build your domain list</h2>
+      <p data-zh="每行一个域名，子域名自动匹配。最多 64 条，共 8 KiB。请勿粘贴完整网址、密钥或 VPN 配置。">One domain per line, including its subdomains. Up to 64 rules and 8 KiB. Keep URLs, keys and VPN profiles out.</p>
+      <p class="hint" data-zh="示例域名仅供演示。导出前请换成自己的域名。列表只保存在当前页面。">These are example domains. Replace them before exporting. Edits stay in this tab.</p>
+    </div>
+    <div>
+      <label for="domains" data-zh="自定义规则">Custom rules</label>
+      <textarea id="domains" rows="3" maxlength="10000" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="listError count">docs.example.org
+files.example.com</textarea>
+      <p class="error" role="alert" id="listError" hidden></p>
+      <div class="bar"><span id="count" aria-live="polite"></span><button id="save" disabled><svg aria-hidden="true"><use href="#download"/></svg><span data-zh="导出域名清单">Export .txt</span></button></div>
+    </div>
+  </section>
+  <details><summary data-zh="在 Mac 上使用这份清单">Use the exported file on a Mac</summary>
+    <p data-zh="从 GitHub 克隆并构建，进入项目目录。假设文件保存在下载目录，可以在不安装、不连接 VPN 的情况下复核。">Clone and build the project, then run this command in its directory. It assumes the file is in Downloads. No installation or VPN connection is required for a preview.</p>
+    <pre><code>./routeguard plan --domains "$HOME/Downloads/domains.routeguard.txt" docs.example.org</code></pre>
+    <p><span data-zh="换成你要测试的域名。导出不会修改现有安装。启用时需要自己的 WireGuard 配置，并重新核对浏览器规则。">Replace the test domain with your own. Exporting leaves any existing installation unchanged. Activation needs your own WireGuard profile and a check of the installed browser rules.</span> <a id="install" href="https://github.com/Anthony-Pan/routeguard-macos/blob/main/README.en.md" data-zh="查看安装和恢复步骤">Installation and recovery</a></p>
+  </details>
+  <details><summary id="defaults" data-zh="查看 39 条内置域名规则">See the 39 built-in domains</summary><div id="catalog"></div></details>
+  <details><summary data-zh="模拟结果和实际连接的区别">What the simulation can tell you</summary>
+    <p data-zh="这里通过 WebAssembly 运行 Mac 版的 Go 分流逻辑。它只模拟遵循选定代理方式的标准域名 HTTPS 请求。实际隧道、DNS、客户端或防火墙配置仍可能导致连接失败。">This page runs the Mac app’s Go routing logic in WebAssembly. It models HTTPS requests to ordinary domain names from clients that honor the chosen proxy mode. Actual tunnel, DNS, client or firewall conditions can still prevent a connection.</p>
+    <p data-zh="这里看不到你的设备状态。绕开代理的应用、独立 UDP、DNS 和其他用户资料不在模拟范围。系统默认线路可能已经经过另一条 VPN。">This page cannot see your device state. Apps that skip the proxy, independent UDP, DNS and other browser profiles are outside this simulation. The system route may already include another VPN.</p>
+  </details>
+  <details><summary data-zh="许可与依赖">Licenses and notices</summary><pre class="notice">@@NOTICES@@</pre></details>
+</main>
+<footer class="wrap">
+  <span data-zh="RouteGuard · MIT 开源 · 使用 Codex 开发和测试">RouteGuard · MIT · Built and tested with Codex</span>
+  <a href="https://github.com/Anthony-Pan/routeguard-macos/releases/tag/v1.1.0" data-zh="离线版和源代码">Offline preview and source</a>
+</footer>
+<script type="application/octet-stream" id="engine">@@WASM@@</script>
+<script>@@SCRIPT@@</script>
+</body>
+</html>

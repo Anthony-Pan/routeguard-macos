@@ -7,7 +7,10 @@ import Foundation
     defer { try? FileManager.default.removeItem(at: url) }
     precondition(Switches.load(url) == nil)
     var value = Switches(master: true, claude: true, other: true)
-    for enabled: UInt8 in [3, 2, 1, 0] {
+    try Data(#"{"master":true,"claude":true,"other":true}"#.utf8).write(to: url)
+    precondition(Switches.load(url)?.mask == 3)
+    for enabled: UInt8 in 0...7 {
+      value.custom = enabled & 4 != 0
       value.claude = enabled & 1 != 0
       value.other = enabled & 2 != 0
       value.master = true

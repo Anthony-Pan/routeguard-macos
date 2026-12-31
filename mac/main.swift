@@ -8,14 +8,24 @@ if CommandLine.arguments.contains("--resume") {
   guardState.resume()
   exit(guardState.pauseCount == 0 ? 0 : 1)
 }
-guard let pac = try? Data(contentsOf: appRoot.appendingPathComponent("route.pac")), !pac.isEmpty
+// Refuse to advertise a PAC file that disagrees with the installed relay.
+let verifier = Process()
+verifier.executableURL = appRoot.appendingPathComponent("RouteGuardRelay")
+verifier.arguments = ["--verify-policy", appRoot.path]
+verifier.standardError = FileHandle.nullDevice
+do { try verifier.run() } catch { exit(2) }
+verifier.waitUntilExit()
+guard verifier.terminationStatus == 0,
+  let domains = try? String(contentsOf: appRoot.appendingPathComponent("custom.txt"), encoding: .utf8),
+  let pac = try? Data(contentsOf: appRoot.appendingPathComponent("route.pac")), !pac.isEmpty
 else { exit(2) }
 signal(SIGPIPE, SIG_IGN)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let local = PACProvider(pac)
 let route = RouteProcess()
-let prefs = Preferences(appRoot.appendingPathComponent("switches.json"))
+let prefs = Preferences(appRoot.appendingPathComponent("switches.json"),
+  customCount: domains.split(separator: "\n").count)
 let menu = MenuController(prefs, record: appRoot.appendingPathComponent("menu-state.json"))
 func refresh() {
   let state: String

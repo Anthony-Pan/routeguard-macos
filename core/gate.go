@@ -18,16 +18,8 @@ type gate struct {
 	links map[*link]bool
 }
 
-func newGate() *gate { return &gate{links: make(map[*link]bool)} }
-func group(host string) byte {
-	switch service(host) {
-	case anthropic:
-		return 1
-	case google, openAI:
-		return 2
-	}
-	return 0
-}
+func newGate() *gate         { return &gate{links: make(map[*link]bool)} }
+func group(host string) byte { return groupBit(service(host)) }
 func (g *gate) enabled(bit byte) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -36,7 +28,7 @@ func (g *gate) enabled(bit byte) bool {
 
 // 先在锁内撤销授权，再关闭连接，避免关闭一个慢连接时阻塞其他组。
 func (g *gate) set(mask byte) {
-	if mask > 3 {
+	if mask > allGroups {
 		mask = 0
 	}
 	g.mu.Lock()

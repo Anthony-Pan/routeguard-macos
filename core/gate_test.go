@@ -13,6 +13,9 @@ import (
 )
 
 func TestGate(t *testing.T) {
+	previous := zoneMap
+	zoneMap = withCustom([]string{"team.example.org"})
+	t.Cleanup(func() { zoneMap = previous })
 	g := newGate()
 	limits := newLimits()
 	limits.guard = g
@@ -83,7 +86,22 @@ func TestGate(t *testing.T) {
 	check(b, true)
 	g.set(0)
 	check(b, false)
-	t.Log("验证默认阻断、分别开关、结束旧连接、总开关和恢复")
+	g.set(allGroups)
+	a, b, c = request("api.team.example.org", true), request("openai.com", true), request("claude.ai", true)
+	g.set(3)
+	check(a, false)
+	request("team.example.org", false)
+	check(b, true)
+	check(c, true)
+	g.set(4)
+	check(b, false)
+	check(c, false)
+	a = request("team.example.org", true)
+	check(a, true)
+	g.set(8)
+	check(a, false)
+	request("team.example.org", false)
+	t.Log("验证默认阻断、独立自定义分组、结束旧连接、总开关和恢复")
 }
 func TestDisableWhileConnecting(t *testing.T) {
 	g := newGate()

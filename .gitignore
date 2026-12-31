@@ -30,3 +30,8 @@ paused.json
 .DS_Store
 .idea/
 .vscode/
+
+# Local policy drafts and optional preview tests
+*.routeguard.txt
+custom.txt
+node_modules/
